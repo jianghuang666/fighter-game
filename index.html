@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>格斗原型 · 手感测试</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{
+    width:100%;height:100%;overflow:hidden;background:#05070d;
+    -webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    touch-action:none;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  canvas{display:block;width:100%;height:100%;}
+  #rotate{
+    position:fixed;inset:0;display:none;flex-direction:column;
+    align-items:center;justify-content:center;gap:18px;
+    background:#05070d;color:#e2e8f0;z-index:99;
+    padding:24px;text-align:center;
+  }
+  #rotate .icon{
+    width:64px;height:64px;border:3px solid #38bdf8;border-radius:12px;
+    animation:turn 1.8s ease-in-out infinite;
+  }
+  #rotate p{font-size:17px;letter-spacing:1px;color:#e2e8f0;font-weight:600;}
+  #rotate .hint{
+    font-size:13px;line-height:1.75;color:#64748b;
+    max-width:300px;letter-spacing:0;
+  }
+  #rotate button{
+    margin-top:6px;padding:13px 30px;border-radius:999px;
+    border:1px solid rgba(56,189,248,0.55);
+    background:rgba(56,189,248,0.14);color:#38bdf8;
+    font-size:15px;font-family:inherit;font-weight:600;
+    -webkit-appearance:none;appearance:none;
+  }
+  #rotate button:active{background:rgba(56,189,248,0.3);}
+  @keyframes turn{
+    0%,40%{transform:rotate(0deg);}
+    60%,100%{transform:rotate(90deg);}
+  }
+  #gear{
+    position:fixed;top:10px;right:10px;z-index:20;
+    width:42px;height:42px;border-radius:50%;
+    background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.3);
+    color:#94a3b8;font-size:20px;line-height:1;
+    -webkit-appearance:none;appearance:none;
+    display:flex;align-items:center;justify-content:center;
+    padding:0;
+  }
+  #gear.on{
+    color:#38bdf8;border-color:rgba(56,189,248,0.65);
+    background:rgba(56,189,248,0.16);
+  }
+  #editBar{
+    position:fixed;top:0;left:0;right:0;z-index:19;
+    display:none;align-items:center;gap:10px;
+    padding:12px 62px 12px 16px;
+    background:rgba(8,12,20,0.92);
+    border-bottom:1px solid rgba(56,189,248,0.22);
+    color:#94a3b8;font-size:13px;
+  }
+  #editBar.on{display:flex;}
+  #editBar span{flex:1;line-height:1.4;}
+  #editBar button{
+    padding:7px 15px;border-radius:999px;
+    border:1px solid rgba(56,189,248,0.5);
+    background:rgba(56,189,248,0.12);color:#38bdf8;
+    font-size:13px;font-family:inherit;
+    -webkit-appearance:none;appearance:none;
+    white-space:nowrap;
+  }
+  #editBar button:active{background:rgba(56,189,248,0.3);}
+  .sr-only{
+    position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+    overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+  }
+</style>
+</head>
+<body>
+<h1 class="sr-only">格斗原型 · 手感测试</h1>
+<div id="rotate">
+  <div class="icon"></div>
+  <p>请横屏握持手机</p>
+  <div class="hint">如果已经横过来了还是这个页面，说明手机开着方向锁定。可以下拉控制中心关掉，或者直接点下面的按钮——横着拿手机，画面会自动转正。</div>
+  <button id="forcePlay" type="button">横着拿，直接开始</button>
+</div>
+<canvas id="c"></canvas>
+<button id="gear" type="button" aria-label="调整按键位置">⚙</button>
+<div id="editBar">
+  <span>按住按钮拖动，放到顺手的位置</span>
+  <button id="saveBtn" type="button">保存</button>
+  <button id="resetBtn" type="button">重置</button>
+</div>
+<script>
+(function(){
+'use strict';
+
+/* ============ 逻辑画布尺寸 ============ */
+var LW = 1280, LH = 600;
+var GROUND = 500;
+
+var canvas = document.getElementById('c');
+var ctx = canvas.getContext('2d', { alpha: false });
+var dpr = 1, viewScale = 1, viewX = 0, viewY = 0;
+var rotateEl = document.getElementById('rotate');
+var forceBtn = document.getElementById('forcePlay');
+var forcedPlay = false;
+var rotatedMode = false;
+
+function isPortrait(){ return window.innerHeight > window.innerWidth; }
+
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  var w = window.innerWidth, h = window.innerHeight;
+
+  rotatedMode = isPortrait() && forcedPlay;
+
+  if (rotatedMode){
+    /* 竖屏 viewport 但用户横握手机：画布转 90° 铺满，视觉上就是正的 */
+    var cw = h, ch = w;
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    canvas.style.position = 'fixed';
+    canvas.style.left = '50%';
+    canvas.style.top = '50%';
+    canvas.style.transformOrigin = 'center center';
+    canvas.style.transform = 'translate(-50%,-50%) rotate(90deg)';
+    viewScale = Math.min(cw / LW, ch / LH);
+    viewX = (cw - LW * viewScale) / 2;
+    viewY = (ch - LH * viewScale) / 2;
+  } else {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.style.position = '';
+    canvas.style.left = '';
+    canvas.style.top = '';
+    canvas.style.transformOrigin = '';
+    canvas.style.transform = '';
+    viewScale = Math.min(w / LW, h / LH);
+    viewX = (w - LW * viewScale) / 2;
+    viewY = (h - LH * viewScale) / 2;
+  }
+
+  rotateEl.style.display = (isPortrait() && !forcedPlay) ? 'flex' : 'none';
+  rebuildBgScaled();
+}
+
+forceBtn.addEventListener('click', function(e){
+  e.preventDefault();
+  forcedPlay = true;
+  resize();
+});
+forceBtn.addEventListener('touchend', function(e){
+  e.preventDefault();
+  e.stopPropagation();
+  forcedPlay = true;
+  resize();
+}, { passive: false });
+
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', function(){ setTimeout(resize, 150); });
+
+/* ============ 输入 ============ */
+var input = {
+  left: false, right: false,
+  up: false, down: false,
+  punch: false, kick: false, block: false,
+  _punchEdge: false, _kickEdge: false, _jumpEdge: false
+};
+
+var stick = { active: false, id: null, ox: 0, oy: 0, x: 0, y: 0 };
+
+var BTN_DEFAULTS = {
+  punch: { x: 1080, y: 355, r: 74 },
+  kick:  { x: 995,  y: 505, r: 72 },
+  block: { x: 1185, y: 490, r: 62 }
+};
+
+var BTN = {
+  punch: { x: BTN_DEFAULTS.punch.x, y: BTN_DEFAULTS.punch.y, r: 74, label: '拳', color: '#38bdf8' },
+  kick:  { x: BTN_DEFAULTS.kick.x,  y: BTN_DEFAULTS.kick.y,  r: 72, label: '踢', color: '#f472b6' },
+  block: { x: BTN_DEFAULTS.block.x, y: BTN_DEFAULTS.block.y, r: 62, label: '挡', color: '#94a3b8' }
+};
+
+function loadLayout(){
+  try {
+    var s = JSON.parse(localStorage.getItem('fighter_btn_layout') || 'null');
+    if (!s) return;
+    for (var k in BTN){
+      if (s[k] && typeof s[k].x === 'number' && typeof s[k].y === 'number'){
+        BTN[k].x = s[k].x;
+        BTN[k].y = s[k].y;
+      }
+    }
+  } catch (e) {}
+}
+
+function saveLayout(){
+  try {
+    var o = {};
+    for (var k in BTN) o[k] = { x: Math.round(BTN[k].x), y: Math.round(BTN[k].y) };
+    localStorage.setItem('fighter_btn_layout', JSON.stringify(o));
+  } catch (e) {}
+}
+
+loadLayout();
+
+var STICK_ZONE = LW * 0.42;
+var STICK_CX = 190, STICK_CY = 430, STICK_R = 78;
+
+var _pt = { x: 0, y: 0 };
+function toLogical(clientX, clientY){
+  if (rotatedMode){
+    /* 反解 rotate(90deg)：把屏幕坐标还原到未旋转的画布坐标 */
+    var w = window.innerWidth, h = window.innerHeight;
+    var cw = h, ch = w;
+    var lx = cw / 2 + (clientY - h / 2);
+    var ly = ch / 2 - (clientX - w / 2);
+    _pt.x = (lx - viewX) / viewScale;
+    _pt.y = (ly - viewY) / viewScale;
+    return _pt;
+  }
+  _pt.x = (clientX - viewX) / viewScale;
+  _pt.y = (clientY - viewY) / viewScale;
+  return _pt;
+}
+
+function pickButton(p){
+  var best = null, bestD = Infinity;
+  for (var k in BTN){
+    var b = BTN[k];
+    var dx = p.x - b.x, dy = p.y - b.y;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    if (d <= b.r + 26 && d < bestD){ bestD = d; best = k; }
+  }
+  return best;
+}
+
+/* ===== 按键布局编辑 ===== */
+var editMode = false;
+var dragBtn = null;
+var gearEl = document.getElementById('gear');
+var editBarEl = document.getElementById('editBar');
+
+function setEditMode(on){
+  editMode = on;
+  gearEl.classList.toggle('on', on);
+  editBarEl.classList.toggle('on', on);
+  dragBtn = null;
+  input.left = false; input.right = false;
+  input.up = false; input.down = false;
+  input.punch = false; input.kick = false; input.block = false;
+  if (!on) saveLayout();
+}
+
+var lastGearToggle = 0;
+function toggleGear(){
+  var now = Date.now();
+  if (now - lastGearToggle < 320) return;
+  lastGearToggle = now;
+  setEditMode(!editMode);
+}
+
+gearEl.addEventListener('click', function(e){
+  e.preventDefault();
+  toggleGear();
+});
+gearEl.addEventListener('touchend', function(e){
+  e.preventDefault();
+  e.stopPropagation();
+  toggleGear();
+}, { passive: false });
+
+document.getElementById('saveBtn').addEventListener('click', function(e){
+  e.preventDefault();
+  saveLayout();
+  setEditMode(false);
+});
+document.getElementById('saveBtn').addEventListener('touchend', function(e){
+  e.preventDefault();
+  e.stopPropagation();
+  saveLayout();
+  setEditMode(false);
+}, { passive: false });
+
+document.getElementById('resetBtn').addEventListener('click', function(e){
+  e.preventDefault();
+  for (var k in BTN){
+    BTN[k].x = BTN_DEFAULTS[k].x;
+    BTN[k].y = BTN_DEFAULTS[k].y;
+  }
+  saveLayout();
+});
+document.getElementById('resetBtn').addEventListener('touchend', function(e){
+  e.preventDefault();
+  e.stopPropagation();
+  for (var k in BTN){
+    BTN[k].x = BTN_DEFAULTS[k].x;
+    BTN[k].y = BTN_DEFAULTS[k].y;
+  }
+  saveLayout();
+}, { passive: false });
+
+function handleStart(e){
+  e.preventDefault();
+  for (var i = 0; i < e.changedTouches.length; i++){
+    var t = e.changedTouches[i];
+    var p = toLogical(t.clientX, t.clientY);
+    if (editMode){
+      dragBtn = pickButton(p);
+      continue;
+    }
+    if (p.x < STICK_ZONE && stick.id === null){
+      stick.active = true; stick.id = t.identifier;
+      stick.ox = p.x; stick.oy = p.y; stick.x = p.x; stick.y = p.y;
+      continue;
+    }
+    var btn = pickButton(p);
+    if (btn === 'punch'){ input.punch = true; input._punchEdge = true; continue; }
+    if (btn === 'kick'){ input.kick = true; input._kickEdge = true; continue; }
+    if (btn === 'block'){ input.block = true; continue; }
+  }
+}
+
+function handleMove(e){
+  e.preventDefault();
+  for (var i = 0; i < e.changedTouches.length; i++){
+    var t = e.changedTouches[i];
+    if (editMode){
+      if (dragBtn){
+        var pp = toLogical(t.clientX, t.clientY);
+        BTN[dragBtn].x = pp.x;
+        BTN[dragBtn].y = pp.y;
+      }
+      continue;
+    }
+    if (t.identifier === stick.id){
+      var p = toLogical(t.clientX, t.clientY);
+      stick.x = p.x; stick.y = p.y;
+      var dx = stick.x - stick.ox;
+      var dy = stick.y - stick.oy;
+      var dead = 18;
+      input.left = dx < -dead;
+      input.right = dx > dead;
+      input.down = dy > 34;
+      if (dy < -34){
+        if (!input.up){ input.up = true; input._jumpEdge = true; }
+      } else {
+        input.up = false;
+      }
+    }
+  }
+}
+
+function handleEnd(e){
+  e.preventDefault();
+  if (editMode){ dragBtn = null; return; }
+  for (var i = 0; i < e.changedTouches.length; i++){
+    var t = e.changedTouches[i];
+    if (t.identifier === stick.id){
+      stick.id = null; stick.active = false;
+      input.left = false; input.right = false;
+      input.up = false; input.down = false;
+    }
+    var p = toLogical(t.clientX, t.clientY);
+    var btn = pickButton(p);
+    if (btn === 'punch') input.punch = false;
+    if (btn === 'kick') input.kick = false;
+    if (btn === 'block') input.block = false;
+  }
+}
+
+canvas.addEventListener('touchstart', handleStart, { passive: false });
+canvas.addEventListener('touchmove', handleMove, { passive: false });
+canvas.addEventListener('touchend', handleEnd, { passive: false });
+canvas.addEventListener('touchcancel', handleEnd, { passive: false });
+
+/* 桌面调试用键盘 */
+var keyMap = { ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down',
+               KeyA:'left', KeyD:'right', KeyW:'up', KeyS:'down',
+               KeyJ:'punch', KeyK:'kick', KeyL:'block' };
+window.addEventListener('keydown', function(e){
+  var k = keyMap[e.code];
+  if (!k) return;
+  e.preventDefault();
+  if (k === 'punch' && !input.punch) input._punchEdge = true;
+  if (k === 'kick' && !input.kick) input._kickEdge = true;
+  if (k === 'up' && !input.up) input._jumpEdge = true;
+  input[k] = true;
+});
+window.addEventListener('keyup', function(e){
+  var k = keyMap[e.code];
+  if (!k) return;
+  e.preventDefault();
+  input[k] = false;
+});
+
+/* ============ 动作表 ============ */
+var MOVE = {
+  stand:  { startup:0,  active:0,  recovery:0,  loop:true,  total:0 },
+  walk:   { startup:0,  active:0,  recovery:0,  loop:true,  total:0 },
+  punch:  { startup:5,  active:5,  recovery:9,  dmg:7,  reach:112, hitY:-138, hitH:56, kb:5 },
+  kick:   { startup:8,  active:6,  recovery:13, dmg:11, reach:134, hitY:-96,  hitH:56, kb:9 },
+  block:  { startup:0,  active:0,  recovery:0,  loop:true,  total:0 },
+  hurt:   { startup:0,  active:0,  recovery:11, total:11 },
+  fall:   { startup:0,  active:0,  recovery:26, total:26 }
+};
+
+/* ============ 角色 ============ */
+function Fighter(opts){
+  this.x = opts.x;
+  this.y = GROUND;
+  this.color = opts.color;
+  this.facing = opts.facing;
+  this.isDummy = !!opts.isDummy;
+  this.maxHp = 100;
+  this.hp = 100;
+  this.state = 'stand';
+  this.t = 0;
+  this.hitApplied = false;
+  this.vx = 0;
+  this.hurtFlash = 0;
+  this.bob = Math.random() * 6;
+  this.combo = 0;
+  this.comboTimer = 0;
+  this.z = 0;
+  this.vy = 0;
+  this.airborne = false;
+  this.crouching = false;
+}
+
+Fighter.prototype.speed = 5.2;
+Fighter.prototype.bodyW = 74;
+Fighter.prototype.bodyH = 190;
+
+Fighter.prototype.canAct = function(){
+  return this.state === 'stand' || this.state === 'walk' || this.state === 'block';
+};
+
+Fighter.prototype.setMove = function(name){
+  this.state = name;
+  this.t = 0;
+  this.hitApplied = false;
+};
+
+Fighter.prototype.takeHit = function(dmg, dir, kb){
+  if (this.state === 'fall') return;
+  var actual = dmg;
+  if (this.state === 'block'){
+    actual = Math.round(dmg * 0.2);
+    this.hp -= actual;
+    this.hurtFlash = 6;
+    this.x -= dir * 6;
+    spawnPop(this.x + (dir > 0 ? -40 : 40), this.y - 150, actual, '#94a3b8');
+    if (this.hp <= 0) this.hp = 0;
+    return;
+  }
+  this.hp -= actual;
+  this.hurtFlash = 8;
+  this.x -= dir * kb;
+  spawnPop(this.x + (dir > 0 ? -40 : 40), this.y - 150, actual, '#fbbf24');
+  shake(6);
+  if (this.hp <= 0){
+    this.hp = 0;
+    this.setMove('fall');
+  } else {
+    this.setMove('hurt');
+  }
+};
+
+Fighter.prototype.update = function(k){
+  if (k === undefined) k = 1;
+  var m = MOVE[this.state];
+  this.t += k;
+
+  if (this.hurtFlash > 0) this.hurtFlash -= k;
+  if (this.comboTimer > 0){
+    this.comboTimer -= k;
+    if (this.comboTimer <= 0){ this.comboTimer = 0; this.combo = 0; }
+  }
+
+  /* 垂直物理：跳跃，任何状态下都要执行，否则空中出拳会卡住 */
+  if (this.airborne){
+    this.z += this.vy * k;
+    this.vy -= 0.9 * k;
+    if (this.z <= 0){ this.z = 0; this.vy = 0; this.airborne = false; }
+  }
+
+  if (this.isDummy){
+    if (this.hp < this.maxHp && this.state !== 'hurt' && this.state !== 'fall'){
+      this.hp = Math.min(this.maxHp, this.hp + 0.12 * k);
+    }
+  }
+
+  if (this.state === 'hurt'){
+    if (this.t >= m.total) this.setMove('stand');
+    return;
+  }
+  if (this.state === 'fall'){
+    if (this.t >= m.total){
+      this.hp = this.maxHp;
+      this.setMove('stand');
+    }
+    return;
+  }
+  if (this.state === 'punch' || this.state === 'kick'){
+    var total = m.startup + m.active + m.recovery;
+    if (this.t >= total) this.setMove('stand');
+    return;
+  }
+  if (this.isDummy) return;
+
+  /* 玩家朝向始终对着对手 */
+  if (typeof dummy !== 'undefined'){
+    this.facing = dummy.x >= this.x ? 1 : -1;
+  }
+
+  /* 跳跃 */
+  if (input._jumpEdge && !this.airborne && this.canAct()){
+    this.vy = 16;
+    this.airborne = true;
+  }
+  input._jumpEdge = false;
+
+  /* 蹲下 */
+  this.crouching = !!input.down && !this.airborne &&
+                   (this.state === 'stand' || this.state === 'walk' || this.state === 'block');
+
+  /* 玩家控制 */
+  if (input.block && !this.airborne){
+    if (this.state !== 'block') this.setMove('block');
+  } else {
+    if (this.state === 'block') this.setMove('stand');
+  }
+
+  if (input._punchEdge && this.canAct()){
+    this.setMove('punch');
+  }
+  if (input._kickEdge && this.canAct()){
+    this.setMove('kick');
+  }
+  input._punchEdge = false;
+  input._kickEdge = false;
+
+  if (this.canAct() && this.state !== 'block' && !this.crouching){
+    var sp = (this.airborne ? this.speed * 0.85 : this.speed) * k;
+    if (input.left){
+      this.x -= sp;
+      if (this.state !== 'walk') this.setMove('walk');
+    } else if (input.right){
+      this.x += sp;
+      if (this.state !== 'walk') this.setMove('walk');
+    } else {
+      if (this.state === 'walk') this.setMove('stand');
+    }
+  }
+
+  var margin = 50;
+  if (this.x < margin) this.x = margin;
+  if (this.x > LW - margin) this.x = LW - margin;
+};
+
+/* 命中判定已内联到 tryHit()，不再生成临时矩形对象 */
+
+/* ============ 绘制角色 ============ */
+function limb(x1, y1, x2, y2, w, color){
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+}
+
+Fighter.prototype.draw = function(){
+  var f = this.facing;
+  var x = this.x, y = this.y - this.z;
+  var t = this.t;
+  var color = this.hurtFlash > 0 ? '#ffffff' : this.color;
+  var dark = this.hurtFlash > 0 ? '#ffffff' : shade(this.color, -0.35);
+
+  var hipY = y - 96;
+  var shoulderY = y - 152;
+  var headY = y - 178;
+
+  var lean = 0, armF = 0, armB = 0, legF = 0, legB = 0, crouch = 0;
+  var armAngF = 0, armAngB = 0;
+
+  if (this.state === 'stand'){
+    var b = Math.sin((t + this.bob) * 0.12) * 3;
+    shoulderY += b; headY += b; hipY += b;
+  } else if (this.state === 'walk'){
+    var s = Math.sin(t * 0.28);
+    legF = s * 26; legB = -s * 26;
+    armF = -s * 20; armB = s * 20;
+    shoulderY += Math.abs(s) * 3;
+  } else if (this.state === 'punch'){
+    var m = MOVE.punch;
+    if (t <= m.startup){
+      var k = t / m.startup;
+      armAngF = -k * 1.5;
+      lean = k * 8;
+    } else if (t <= m.startup + m.active){
+      armAngF = -1.62;
+      lean = 14;
+      armF = 0;
+    } else {
+      var k2 = (t - m.startup - m.active) / m.recovery;
+      armAngF = -1.62 * (1 - k2);
+      lean = 14 * (1 - k2);
+    }
+  } else if (this.state === 'kick'){
+    var mk = MOVE.kick;
+    if (t <= mk.startup){
+      var kk = t / mk.startup;
+      legF = -kk * 10;
+      crouch = kk * 8;
+      lean = -kk * 10;
+    } else if (t <= mk.startup + mk.active){
+      legF = -68;
+      crouch = 6;
+      lean = -14;
+      armB = 26;
+    } else {
+      var kk2 = (t - mk.startup - mk.active) / mk.recovery;
+      legF = -68 * (1 - kk2);
+      crouch = 6 * (1 - kk2);
+      lean = -14 * (1 - kk2);
+      armB = 26 * (1 - kk2);
+    }
+  } else if (this.state === 'block'){
+    armAngF = -1.1; armAngB = -0.9;
+    crouch = 6;
+  } else if (this.state === 'hurt'){
+    lean = -16;
+    armAngF = 0.5; armAngB = -0.4;
+    headY += 6;
+  } else if (this.state === 'fall'){
+    var p = Math.min(1, t / 14);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(f * p * Math.PI / 2 * 0.95);
+    ctx.translate(-x, -y);
+    drawBody.call(this, x, y, color, dark, 0, 0, 0, 0, 0, 0, 0);
+    ctx.restore();
+    return;
+  }
+
+  if (this.crouching) crouch += 44;
+
+  /* 跳跃时的地面投影，越高越淡 */
+  if (this.z > 0){
+    ctx.globalAlpha = 0.3 * Math.max(0, 1 - this.z / 170);
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.ellipse(this.x, this.y + 6, 36, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  drawBody.call(this, x + lean * f, y, color, dark, crouch, armF, armB, legF, legB, armAngF, armAngB);
+
+  function drawBody(bx, by, c, dc, cr, af, ab, lf, lb, aaf, aab){
+    var hip = by - 96 + cr;
+    var sh = by - 152 + cr;
+    var hd = by - 178 + cr;
+
+    /* 后腿 */
+    limb(bx, hip, bx - f * 16 + lb * 0.4, by, 15, dc);
+    /* 后臂 */
+    var bax = bx - f * 14, bay = sh + 8;
+    var bex = bax + Math.cos(2.0 + aab) * 46 * f;
+    var bey = bay + Math.sin(2.0 + aab) * 46;
+    limb(bax, bay, bex, bey, 13, dc);
+
+    /* 躯干 */
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.moveTo(bx - 24, hip + 6);
+    ctx.lineTo(bx + 24, hip + 6);
+    ctx.lineTo(bx + 20, sh - 6);
+    ctx.lineTo(bx - 20, sh - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    /* 头 */
+    ctx.beginPath();
+    ctx.arc(bx + f * 3, hd, 21, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* 前腿 */
+    var kx = bx + f * 8 + lf * f;
+    var ky = by + (lf !== 0 ? Math.abs(lf) * 0.35 : 0);
+    if (lf < -40){
+      limb(bx, hip, bx + f * 70, by - 62, 15, c);
+      limb(bx + f * 70, by - 62, bx + f * 96, by - 30, 13, c);
+    } else {
+      limb(bx, hip, kx, ky, 15, c);
+    }
+
+    /* 前臂 */
+    var ax = bx + f * 14, ay = sh + 8;
+    var ex, ey;
+    if (aaf !== 0){
+      ex = ax + Math.cos(Math.PI + aaf) * 62 * f;
+      ey = ay + Math.sin(Math.PI + aaf) * 62;
+    } else {
+      ex = ax + Math.cos(1.2 + af * 0.01) * 44 * f;
+      ey = ay + Math.sin(1.2) * 44;
+    }
+    limb(ax, ay, ex, ey, 14, c);
+
+    /* 拳套 */
+    ctx.beginPath();
+    ctx.arc(ex, ey, 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+};
+
+function shade(hex, amt){
+  var n = parseInt(hex.slice(1), 16);
+  var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  r = Math.max(0, Math.min(255, Math.round(r + 255 * amt)));
+  g = Math.max(0, Math.min(255, Math.round(g + 255 * amt)));
+  b = Math.max(0, Math.min(255, Math.round(b + 255 * amt)));
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+
+/* ============ 特效 ============ */
+var pops = [];
+function spawnPop(x, y, text, color){
+  pops.push({ x: x, y: y, text: String(text), color: color, life: 40, vy: -1.8 });
+}
+function updatePops(k){
+  if (k === undefined) k = 1;
+  for (var i = pops.length - 1; i >= 0; i--){
+    var p = pops[i];
+    p.y += p.vy * k;
+    p.vy *= Math.pow(0.96, k);
+    p.life -= k;
+    if (p.life <= 0) pops.splice(i, 1);
+  }
+}
+function drawPops(){
+  for (var i = 0; i < pops.length; i++){
+    var p = pops[i];
+    var a = Math.min(1, p.life / 22);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.color;
+    ctx.font = 'bold 34px -apple-system,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(p.text, p.x, p.y);
+    ctx.globalAlpha = 1;
+  }
+}
+
+var shakeAmt = 0;
+function shake(n){ shakeAmt = Math.max(shakeAmt, n); }
+
+/* ============ 场景 ============ */
+var player = new Fighter({ x: 380, color: '#38bdf8', facing: 1 });
+var dummy  = new Fighter({ x: 880, color: '#f97316', facing: -1, isDummy: true });
+
+var hitSparks = [];
+
+function separate(){
+  var minDist = 62;
+  var d = player.x - dummy.x;
+  if (Math.abs(d) < minDist){
+    if (d >= 0) player.x = dummy.x + minDist;
+    else player.x = dummy.x - minDist;
+    if (player.x < 50) player.x = 50;
+    if (player.x > LW - 50) player.x = LW - 50;
+  }
+}
+
+function tryHit(a, d){
+  if (a.hitApplied) return;
+  var st = a.state;
+  if (st !== 'punch' && st !== 'kick') return;
+  var m = MOVE[st];
+  if (a.t <= m.startup || a.t > m.startup + m.active) return;
+
+  var hx = a.facing > 0 ? a.x + 20 : a.x - 20 - m.reach;
+  var hy = a.y - a.z + m.hitY;
+  var hw = m.reach;
+  var hh = m.hitH;
+
+  var dh = d.crouching ? 118 : d.bodyH;
+  var bx = d.x - d.bodyW / 2;
+  var by = d.y - d.z - dh;
+
+  if (hx < bx + d.bodyW && hx + hw > bx && hy < by + dh && hy + hh > by){
+    d.takeHit(m.dmg, a.facing, m.kb);
+    a.hitApplied = true;
+    a.combo++;
+    a.comboTimer = 90;
+    var sx = a.facing > 0 ? hx + hw : hx;
+    hitSparks.push({ x: sx, y: hy + hh / 2, life: 12, r: 0 });
+  }
+}
+
+function checkHits(){
+  tryHit(player, dummy);
+  tryHit(dummy, player);
+}
+
+function updateSparks(k){
+  if (k === undefined) k = 1;
+  for (var i = hitSparks.length - 1; i >= 0; i--){
+    var s = hitSparks[i];
+    s.r += 5 * k;
+    s.life -= k;
+    if (s.life <= 0) hitSparks.splice(i, 1);
+  }
+}
+function drawSparks(){
+  for (var i = 0; i < hitSparks.length; i++){
+    var s = hitSparks[i];
+    ctx.globalAlpha = s.life / 12;
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* ============ 背景 ============ */
+/* 背景先在 1x 逻辑尺寸烘焙一次，再按当前物理像素尺寸预缩放一份。
+   主循环用 identity transform 直接 1:1 贴图，避免每帧非整数缩放重采样。 */
+var bgCanvas = document.createElement('canvas');
+bgCanvas.width = LW;
+bgCanvas.height = LH;
+var bgScaled = null;
+var bgReady = false;
+
+/* 把烘焙好的背景按物理像素重采样一次，resize 时执行，不在每帧执行 */
+function rebuildBgScaled(){
+  if (!bgReady) return;
+  var px = Math.round(viewX * dpr);
+  var py = Math.round(viewY * dpr);
+  var pw = Math.round((viewX + LW * viewScale) * dpr) - px;
+  var ph = Math.round((viewY + LH * viewScale) * dpr) - py;
+  if (pw < 8 || ph < 8){ bgScaled = null; return; }
+  var c = document.createElement('canvas');
+  c.width = pw;
+  c.height = ph;
+  var g = c.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bgCanvas, 0, 0, pw, ph);
+  bgScaled = c;
+}
+
+function buildBackground(){
+  var bc = bgCanvas.getContext('2d');
+  var seed = 20261204;
+  function rnd(){
+    seed = (seed * 9301 + 49297) % 233280;
+    return seed / 233280;
+  }
+
+  var g = bc.createLinearGradient(0, 0, 0, GROUND);
+  g.addColorStop(0, '#070b14');
+  g.addColorStop(0.55, '#101a2e');
+  g.addColorStop(1, '#1b2740');
+  bc.fillStyle = g;
+  bc.fillRect(0, 0, LW, GROUND);
+
+  /* 星星 */
+  for (var i = 0; i < 70; i++){
+    var sx = rnd() * LW, sy = rnd() * 330, sr = rnd() * 1.6 + 0.4;
+    bc.globalAlpha = 0.25 + rnd() * 0.5;
+    bc.fillStyle = '#cbd5e1';
+    bc.beginPath();
+    bc.arc(sx, sy, sr, 0, Math.PI * 2);
+    bc.fill();
+  }
+  bc.globalAlpha = 1;
+
+  /* 远景楼群 */
+  bc.fillStyle = '#0d1526';
+  var bx = 0;
+  while (bx < LW){
+    var bw = 60 + rnd() * 70;
+    var bh = 90 + rnd() * 150;
+    bc.fillRect(bx, GROUND - bh, bw, bh);
+    bx += bw + 8;
+  }
+
+  /* 月亮 */
+  bc.fillStyle = 'rgba(226,232,240,0.9)';
+  bc.beginPath();
+  bc.arc(1080, 110, 42, 0, Math.PI * 2);
+  bc.fill();
+  bc.fillStyle = 'rgba(226,232,240,0.08)';
+  bc.beginPath();
+  bc.arc(1080, 110, 92, 0, Math.PI * 2);
+  bc.fill();
+
+  /* 地面 */
+  var gg = bc.createLinearGradient(0, GROUND, 0, LH);
+  gg.addColorStop(0, '#243044');
+  gg.addColorStop(1, '#0e1626');
+  bc.fillStyle = gg;
+  bc.fillRect(0, GROUND, LW, LH - GROUND);
+
+  bc.strokeStyle = 'rgba(56,189,248,0.25)';
+  bc.lineWidth = 2;
+  bc.beginPath();
+  bc.moveTo(0, GROUND);
+  bc.lineTo(LW, GROUND);
+  bc.stroke();
+
+  bc.strokeStyle = 'rgba(148,163,184,0.08)';
+  bc.lineWidth = 1;
+  for (var k = 1; k < 6; k++){
+    var yy = GROUND + k * 20;
+    bc.beginPath();
+    bc.moveTo(0, yy);
+    bc.lineTo(LW, yy);
+    bc.stroke();
+  }
+}
+
+buildBackground();
+bgReady = true;
+rebuildBgScaled();
+
+/* ============ UI ============ */
+function drawHealthBar(x, y, w, h, ratio, flip){
+  ctx.fillStyle = 'rgba(15,23,42,0.85)';
+  roundRect(x, y, w, h, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+  ctx.lineWidth = 2;
+  roundRect(x, y, w, h, 8);
+  ctx.stroke();
+
+  var fw = Math.max(0, (w - 8) * ratio);
+  if (fw > 0){
+    var gx = flip ? x + w - 4 - fw : x + 4;
+    ctx.fillStyle = ratio > 0.5 ? '#22c55e' : (ratio > 0.25 ? '#f59e0b' : '#dc2626');
+    roundRect(gx, y + 4, fw, h - 8, 5);
+    ctx.fill();
+  }
+}
+
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawUI(){
+  drawHealthBar(60, 42, 480, 34, player.hp / player.maxHp, false);
+  drawHealthBar(LW - 60 - 480, 42, 480, 34, dummy.hp / dummy.maxHp, true);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 20px -apple-system,sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('你', 62, 100);
+  ctx.textAlign = 'right';
+  ctx.fillText('木桩', LW - 62, 100);
+
+  /* 摇杆 */
+  ctx.globalAlpha = stick.active ? 0.9 : 0.5;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(STICK_CX, STICK_CY, STICK_R, 0, Math.PI * 2);
+  ctx.stroke();
+
+  var kx = STICK_CX, ky = STICK_CY;
+  if (stick.active){
+    var dx = stick.x - stick.ox, dy = stick.y - stick.oy;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    if (d > STICK_R - 20){
+      dx = dx / d * (STICK_R - 20);
+      dy = dy / d * (STICK_R - 20);
+    }
+    kx += dx; ky += dy;
+  }
+  ctx.fillStyle = 'rgba(56,189,248,0.45)';
+  ctx.beginPath();
+  ctx.arc(kx, ky, 40, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = 'rgba(148,163,184,0.62)';
+  ctx.font = '17px -apple-system,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('← → 走    ↑ 跳    ↓ 蹲', STICK_CX, STICK_CY + STICK_R + 42);
+
+  /* 按钮 */
+  drawBtn(BTN.punch, input.punch);
+  drawBtn(BTN.kick, input.kick);
+  drawBtn(BTN.block, input.block);
+
+  /* 连击提示 */
+  if (player.combo >= 2 && player.comboTimer > 0){
+    ctx.globalAlpha = Math.min(1, player.comboTimer / 30);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 46px -apple-system,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(player.combo + ' HIT', LW / 2, 190);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawBtn(b, pressed){
+  ctx.globalAlpha = editMode ? 0.88 : (pressed ? 0.95 : 0.62);
+  ctx.fillStyle = b.color;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (editMode){
+    ctx.setLineDash([7, 7]);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r + 11, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.fillStyle = '#05070d';
+  ctx.font = 'bold 44px -apple-system,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(b.label, b.x, b.y + 2);
+  ctx.textBaseline = 'alphabetic';
+}
+
+/* ============ 主循环 ============ */
+var last = performance.now();
+var drawOrder = [player, dummy];
+
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt = now - last;
+  last = now;
+  if (dt < 0) dt = 0;
+  if (dt > 60) dt = 60;
+  var k = dt / 16.6667;
+  if (k <= 0) k = 1;
+
+  player.update(k);
+  dummy.update(k);
+  separate();
+  checkHits();
+  updatePops(k);
+  updateSparks(k);
+  if (shakeAmt > 0) shakeAmt *= Math.pow(0.82, k);
+  if (shakeAmt < 0.4) shakeAmt = 0;
+
+  /* 渲染 */
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#05070d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  /* 背景按物理像素 1:1 贴，不做重采样；震屏时才走逻辑坐标缩放绘制 */
+  if (bgScaled && shakeAmt <= 0){
+    ctx.drawImage(bgScaled, Math.round(viewX * dpr), Math.round(viewY * dpr));
+  }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.translate(viewX, viewY);
+  ctx.scale(viewScale, viewScale);
+
+  if (shakeAmt > 0){
+    ctx.translate((Math.random() - 0.5) * shakeAmt * 2, (Math.random() - 0.5) * shakeAmt * 2);
+    ctx.drawImage(bgCanvas, 0, 0, LW, LH);
+  }
+
+  /* 按 x 排序，远的先画（复用数组，避免每帧分配） */
+  if (player.x <= dummy.x){
+    drawOrder[0] = player; drawOrder[1] = dummy;
+  } else {
+    drawOrder[0] = dummy; drawOrder[1] = player;
+  }
+  drawOrder[0].draw();
+  drawOrder[1].draw();
+
+  drawSparks();
+  drawPops();
+  drawUI();
+}
+
+resize();
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
